@@ -13,7 +13,7 @@
     }
   ],
   "Category": "Stream Mixer",
-  "Description": "Per-app volume mixer for Stream Deck on Linux: keypad grids, Stream Deck + dials with live LCD art, touch-to-mute, and volume memory presets.",
+  "Description": "Per-app volume mixer for Stream Deck on Linux: keypad grids, Stream Deck + dials with live LCD art, touch-to-mute, and collapsible volume memory presets.",
   "Icon": "img/icon",
   "PropertyInspectorPath": "pi.html",
   "Actions": [
@@ -53,6 +53,17 @@
       "UUID": "io.github.koconnorgit.stream-mixer.memory-clear",
       "Tooltip": "Erase the stored volumes of the currently loaded memory preset",
       "PropertyInspectorPath": "pi-memory-clear.html",
+      "Controllers": ["Keypad"],
+      "States": [
+        {}
+      ]
+    },
+    {
+      "Icon": "img/memory-collapse",
+      "Name": "Collapse Presets",
+      "UUID": "io.github.koconnorgit.stream-mixer.memory-collapse",
+      "Tooltip": "Fold the memory preset keys down to the first one; tap that preset to bring them back",
+      "PropertyInspectorPath": "pi-memory-collapse.html",
       "Controllers": ["Keypad"],
       "States": [
         {}

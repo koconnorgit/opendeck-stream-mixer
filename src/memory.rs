@@ -21,6 +21,16 @@
 //! Holding the clear key for [`CLEAR_ALL_HOLD_MS`] erases every preset on
 //! the deck at once.
 //!
+//! A third companion, "Collapse Presets", folds the whole row of keys down
+//! to one: press it and every memory key except the first in reading order
+//! (the one reading "Preset 1" when unlabelled), every clear key, and the
+//! collapse key itself go blank and stop responding. The first preset is
+//! then the only key left and reads "tap to expand"; tapping it brings
+//! everything back. The fold is remembered in the collapse key's own
+//! settings so it survives a page switch or a restart, and it unfolds by
+//! itself if the last collapse key leaves the screen, so a page without
+//! one never shows a folded row it didn't ask for.
+//!
 //! Recall matches stored entries to live sources by media identity first
 //! (so a Twitch tab finds its own entry even though every Firefox tab shares
 //! an `app_id`), then by exact app + stream name, then by app alone (so a
@@ -380,6 +390,22 @@ static CLEAR_ARMED: AtomicBool = AtomicBool::new(false);
 /// arming can't cancel a later one.
 static ARM_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// True while the preset keys are folded: every memory key but the first in
+/// reading order (per device), every clear key and the collapse key are
+/// blanked and inert, so the row of presets shows as one key, and that key
+/// unfolds them. Set by the collapse key, cleared by the first preset.
+static COLLAPSED: AtomicBool = AtomicBool::new(false);
+
+fn is_collapsed() -> bool {
+    COLLAPSED.load(Ordering::Acquire)
+}
+
+/// True when `instance` is the first memory key in reading order on its
+/// device: the one that stays on show (and unfolds the rest) while folded.
+async fn is_first_preset(instance: &Instance) -> bool {
+    preset_ordinal(instance).await == 1
+}
+
 /// Re-evaluate the keys against the mixer. Called after every refresh. A
 /// blank/drawn transition redraws every key; otherwise only the loaded
 /// preset is checked for drift, so steady state costs a couple of locks and
@@ -410,6 +436,7 @@ pub async fn sync_with_mixer() {
     }
     refresh_memory_buttons().await;
     refresh_clear_buttons().await;
+    refresh_collapse_buttons().await;
 }
 
 /// If a preset is loaded and some source it covers has moved away from the
@@ -616,7 +643,7 @@ fn preset_sort_key(instance: &Instance) -> (String, bool, u8, u8) {
 }
 
 async fn render_clear(instance: &Instance) {
-    if DARK.load(Ordering::Acquire) {
+    if DARK.load(Ordering::Acquire) || is_collapsed() {
         blank(instance).await;
         return;
     }
@@ -638,6 +665,60 @@ async fn refresh_clear_buttons() {
     for inst in visible_instances(ClearPresetAction::UUID).await {
         render_clear(&inst).await;
     }
+}
+
+/// The collapse key is blank while folded: the first preset is the way back.
+async fn render_collapse(instance: &Instance) {
+    if DARK.load(Ordering::Acquire) || is_collapsed() {
+        blank(instance).await;
+        return;
+    }
+    match gfx::get_collapse_button_data_uri() {
+        Ok(uri) => {
+            let _ = instance.set_image(Some(uri), None).await;
+        }
+        Err(e) => eprintln!("Failed to render collapse-presets button image: {e}"),
+    }
+}
+
+/// Redraw every collapse button so they all show the same folded state.
+async fn refresh_collapse_buttons() {
+    for inst in visible_instances(CollapsePresetsAction::UUID).await {
+        render_collapse(&inst).await;
+    }
+}
+
+/// Fold the preset keys down to the first one, or unfold them. A pending
+/// clear is disarmed first, since the keys it would act on are about to
+/// vanish; then every memory, clear and collapse key is redrawn. With
+/// `persist`, the state is written into every visible collapse key's
+/// settings so it comes back after a page switch or a restart (an unfold
+/// from the first preset persists the same way, so the collapse key can't
+/// re-fold the row on its next appearance). Returns whether anything
+/// changed.
+async fn set_collapsed(collapsed: bool, persist: bool) -> bool {
+    if COLLAPSED.swap(collapsed, Ordering::AcqRel) == collapsed {
+        return false;
+    }
+    println!(
+        "Collapse presets: {}",
+        if collapsed { "folded down to the first preset" } else { "unfolded" }
+    );
+    // Disarming redraws the memory and clear keys itself.
+    if apply_armed(false).await.is_none() {
+        refresh_memory_buttons().await;
+        refresh_clear_buttons().await;
+    }
+    refresh_collapse_buttons().await;
+    if persist {
+        let settings = CollapseSettings { collapsed: Some(collapsed) };
+        for inst in visible_instances(CollapsePresetsAction::UUID).await {
+            if let Err(e) = inst.set_settings(&settings).await {
+                eprintln!("Collapse presets: failed to save state on {}: {e}", inst.instance_id);
+            }
+        }
+    }
+    true
 }
 
 /// A clear key was pressed: arm if idle, disarm if already armed. Arming
@@ -779,7 +860,9 @@ async fn ordered_channels() -> Vec<MixerChannel> {
 }
 
 async fn render(instance: &Instance, settings: &VolumeMemorySettings) {
-    if DARK.load(Ordering::Acquire) {
+    // While folded, only the first preset is drawn, as the expand key.
+    let collapsed = is_collapsed() && is_first_preset(instance).await;
+    if DARK.load(Ordering::Acquire) || (is_collapsed() && !collapsed) {
         blank(instance).await;
         return;
     }
@@ -787,7 +870,7 @@ async fn render(instance: &Instance, settings: &VolumeMemorySettings) {
     let stored = settings.snapshot.as_ref().map(|s| s.entries.len());
     let loaded = is_loaded(&*LOADED_PRESET.lock().await, &instance.instance_id);
     let armed = CLEAR_ARMED.load(Ordering::Acquire);
-    match gfx::get_memory_button_data_uri(&label, stored, loaded, armed, false) {
+    match gfx::get_memory_button_data_uri(&label, stored, loaded, armed, false, collapsed) {
         Ok(uri) => {
             let _ = instance.set_image(Some(uri), None).await;
         }
@@ -800,7 +883,7 @@ async fn render(instance: &Instance, settings: &VolumeMemorySettings) {
 async fn flash_saved(instance: &Instance, settings: &VolumeMemorySettings) {
     let label = display_label(instance, settings).await;
     let stored = settings.snapshot.as_ref().map(|s| s.entries.len());
-    if let Ok(uri) = gfx::get_memory_button_data_uri(&label, stored, true, false, true) {
+    if let Ok(uri) = gfx::get_memory_button_data_uri(&label, stored, true, false, true, false) {
         let _ = instance.set_image(Some(uri), None).await;
         tokio::time::sleep(Duration::from_millis(STORE_FLASH_MS)).await;
     }
@@ -961,6 +1044,11 @@ impl Action for VolumeMemoryAction {
     }
 
     async fn key_down(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
+        if is_collapsed() {
+            // Folded: hidden keys do nothing, and the first preset only
+            // unfolds (on release), so no hold timer either way.
+            return Ok(());
+        }
         let started = begin_press(&instance.instance_id).await;
         if !CLEAR_ARMED.load(Ordering::Acquire) {
             arm_hold_timer(instance.instance_id.clone(), started, settings.clone());
@@ -970,6 +1058,17 @@ impl Action for VolumeMemoryAction {
 
     async fn key_up(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
         let press = PRESS_STARTED.lock().await.remove(&instance.instance_id);
+        if is_collapsed() {
+            if is_first_preset(instance).await {
+                println!(
+                    "Volume memory {}: '{}' tapped while folded, unfolding",
+                    instance.instance_id,
+                    display_label(instance, settings).await
+                );
+                set_collapsed(false, true).await;
+            }
+            return Ok(());
+        }
 
         if CLEAR_ARMED.load(Ordering::Acquire) {
             // Armed by the clear key: this tap (or hold) picks what to erase.
@@ -1014,6 +1113,10 @@ impl Action for ClearPresetAction {
     }
 
     async fn key_down(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+        if is_collapsed() {
+            // Folded away by the collapse key: a blank key does nothing.
+            return Ok(());
+        }
         let started = begin_press(&instance.instance_id).await;
         arm_clear_all_timer(instance.instance_id.clone(), started);
         Ok(())
@@ -1023,6 +1126,9 @@ impl Action for ClearPresetAction {
     /// (and consumed) by the clear-all timer.
     async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
         let press = PRESS_STARTED.lock().await.remove(&instance.instance_id);
+        if is_collapsed() {
+            return Ok(());
+        }
         match press {
             Some(Press { stored: true, .. }) => Ok(()),
             Some(Press { started, .. }) if started.elapsed().as_millis() >= CLEAR_ALL_HOLD_MS as u128 => {
@@ -1032,6 +1138,78 @@ impl Action for ClearPresetAction {
             }
             _ => toggle_armed(instance).await,
         }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct CollapseSettings {
+    /// The fold this key last set, so it comes back after a page switch or
+    /// a restart. `None` until the key has been pressed once; a fresh key
+    /// then adopts whatever the deck is doing.
+    pub collapsed: Option<bool>,
+}
+
+pub struct CollapsePresetsAction;
+
+#[async_trait]
+impl Action for CollapsePresetsAction {
+    const UUID: ActionUuid = "io.github.koconnorgit.stream-mixer.memory-collapse";
+    type Settings = CollapseSettings;
+
+    async fn will_appear(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
+        match settings.collapsed {
+            Some(collapsed) => {
+                set_collapsed(collapsed, false).await;
+            }
+            None => {
+                let adopted = CollapseSettings { collapsed: Some(is_collapsed()) };
+                if let Err(e) = instance.set_settings(&adopted).await {
+                    eprintln!("Collapse presets: failed to save state on {}: {e}", instance.instance_id);
+                }
+            }
+        }
+        // The host may not list this key yet, so the refresh above can miss it.
+        render_collapse(instance).await;
+        Ok(())
+    }
+
+    async fn will_disappear(&self, _: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+        // Nothing else can unfold the keys, so the last collapse key leaving
+        // unfolds them. Its settings fold them again when it comes back.
+        if visible_instances(Self::UUID).await.is_empty() {
+            set_collapsed(false, false).await;
+        }
+        Ok(())
+    }
+
+    async fn did_receive_settings(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
+        if let Some(collapsed) = settings.collapsed {
+            set_collapsed(collapsed, false).await;
+        }
+        render_collapse(instance).await;
+        Ok(())
+    }
+
+    async fn key_up(&self, instance: &Instance, _: &Self::Settings) -> OpenActionResult<()> {
+        if is_collapsed() {
+            // Blank while folded; the first preset is the way back.
+            return Ok(());
+        }
+        if DARK.load(Ordering::Acquire) {
+            // The keys are all blank already; a fold would be invisible.
+            println!("Collapse presets: nothing to fold (no sources)");
+            let _ = instance.show_alert().await;
+            return Ok(());
+        }
+        if visible_instances(VolumeMemoryAction::UUID).await.is_empty() {
+            // With no preset on screen there'd be no key left to unfold with.
+            println!("Collapse presets: no memory key on screen to fold down to");
+            let _ = instance.show_alert().await;
+            return Ok(());
+        }
+        set_collapsed(true, true).await;
+        Ok(())
     }
 }
 
@@ -1264,6 +1442,14 @@ mod tests {
         // Written before epochs existed: stale against any live epoch.
         assert_eq!(snapshot.epoch, 0);
         assert!(is_stale(&snapshot, current_epoch()));
+    }
+
+    #[test]
+    fn collapse_settings_tolerate_missing_fields() {
+        let s: CollapseSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.collapsed, None, "a fresh key adopts the deck's state");
+        let s: CollapseSettings = serde_json::from_str(r#"{"collapsed":true}"#).unwrap();
+        assert_eq!(s.collapsed, Some(true));
     }
 
     #[test]

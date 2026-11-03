@@ -23,7 +23,7 @@ Stream Mixer talks to PulseAudio (or PipeWire's PulseAudio layer) and turns your
 - **Ignore apps**: Exclude specific apps from showing in the volume controller
 - **Encoder/Dial Support**: Assign the action to an encoder dial on Stream Deck + / Stream Deck + XL. Rotate to adjust volume, press to mute, and see the app name, icon, and a live volume bar on the encoder's LCD zone.
 - **Touch-to-Mute**: Tap the encoder LCD to toggle mute, or long-press to dismiss the stream (OpenDeck 2.14 or later; see [Touch-to-mute requirements](#touch-to-mute-requirements)).
-- **Volume Memory**: Map any number of keys as volume presets. Hold one to store every source's current volume and mute, tap it to set them all back. See [Volume memory buttons](#volume-memory-buttons).
+- **Volume Memory**: Map any number of keys as volume presets. Hold one to store every source's current volume and mute, tap it to set them all back. A `Collapse Presets` key folds the whole row down to `Preset 1`, which then expands it back. See [Volume memory buttons](#volume-memory-buttons).
 
 ## Installation
 
@@ -54,7 +54,7 @@ Install the plugin into OpenDeck's plugin directory:
 ```sh
 PLUGIN_DIR=~/.config/opendeck/plugins/io.github.koconnorgit.stream-mixer.sdPlugin
 mkdir -p "$PLUGIN_DIR"
-cp manifest.json pi.html pi-memory.html pi-memory-clear.html LICENSE "$PLUGIN_DIR/"
+cp manifest.json pi.html pi-memory.html pi-memory-clear.html pi-memory-collapse.html LICENSE "$PLUGIN_DIR/"
 cp -r img "$PLUGIN_DIR/"
 cp target/release/stream-mixer "$PLUGIN_DIR/stream-mixer-x86_64-unknown-linux-gnu"
 ```
@@ -76,7 +76,7 @@ Download `io.github.koconnorgit.stream-mixer.zip` from the [latest release](http
 Versions up to 1.10.0 shipped under the original plugin's identity (`com.victormarin.volume-controller`). Stream Mixer 2.0.0 has its own plugin and action UUIDs, so OpenDeck sees it as a new plugin:
 
 - Install Stream Mixer alongside, then remove or disable the old `com.victormarin.volume-controller.sdPlugin` directory so the two don't both drive your deck.
-- Keys and dials on your profiles still point at the old action UUIDs. Re-add them with the Stream Mixer actions (`Mixer Channel`, `Volume Memory`, `Clear Preset`).
+- Keys and dials on your profiles still point at the old action UUIDs. Re-add them with the Stream Mixer actions (`Mixer Channel`, `Volume Memory`, `Clear Preset`, `Collapse Presets`).
 - Volume memory presets do not carry over (they never outlive a session anyway, see below); store them again.
 - The ignored-apps list is plugin-global and does not carry over either.
 
@@ -110,6 +110,7 @@ Drag the `Volume Memory` action onto any key. Each key is its own preset, so add
 - Each key shows a speaker icon over its name. Unlabelled keys are named `Preset 1`, `Preset 2`, … by their position on the deck (reading order: top row left to right, then the next row), not by when they were added, so the numbering stays tidy when keys are moved or removed.
 - The property inspector lets you give the key a label (shown in place of `Preset N`), lists what is stored, and can clear the preset.
 - To clear a preset from the deck, add the `Clear Preset` action to a key. Press it once to arm: it turns red and reads `Tap the button to clear it`, and every memory key holding a preset is washed in red. Tap the memory key you want to erase; its stored volumes go and its label stays. Press the clear key again, or wait 10 seconds, to cancel. **Hold** the clear key for 3 seconds to erase every preset on the deck at once; it flashes `ALL cleared`.
+- To tidy the deck when you only need one preset, add the `Collapse Presets` action to a key. Press it and every memory key except the first in reading order (`Preset 1`, whatever its label) goes blank and stops responding, along with any `Clear Preset` key and the collapse key itself. The first preset dims and reads `Expand Presets`; tap it to bring everything back (while folded it only expands, it does not recall or store). The fold is remembered on the collapse key, so it survives a page switch or a restart, and the keys unfold by themselves if the collapse key leaves the screen.
 
 Recall matches stored entries to live sources by media identity first (a Twitch/YouTube/Kick tab finds its own entry even though every browser tab shares an app name), then by exact app + stream name, then by app alone — so a stored "Spotify at 40%" still applies after the track changes, and a single stored browser level applies to every open tab. Presets last for one audio session only: every preset is cleared the moment the mixer has no sources left (the last app stopped playing) and whenever the plugin or OpenDeck restarts, including after a reboot. Keys keep their labels. A key on another page or profile keeps its preset while it is off screen, but a preset from an earlier session is dropped the moment the key comes back.
 

@@ -716,13 +716,17 @@ pub fn get_encoder_lcd_data_uri(icon_data_uri: &str, title: &str, vol_percent: f
 /// While the clear key is `armed`, every stored button is washed in a red
 /// haze and reads "tap to clear" so the deck shows which keys a tap would
 /// erase. `flash` inverts the face (bright background, dark glyph and
-/// text, reading "saved") for the instant a hold has just stored.
+/// text, reading "saved") for the instant a hold has just stored. While
+/// the presets are `collapsed` this key is the only one left on show and
+/// a tap unfolds the rest, so it is drawn dimmed and reads "Expand /
+/// Presets" in place of its label and source count.
 pub fn get_memory_button_data_uri(
     label: &str,
     stored_sources: Option<usize>,
     loaded: bool,
     armed: bool,
     flash: bool,
+    collapsed: bool,
 ) -> Result<String> {
     const SIZE: u32 = 144;
     const ICON_CY: f32 = 44.0;
@@ -736,10 +740,13 @@ pub fn get_memory_button_data_uri(
     let stored = Rgba([80, 200, 120, 255]);
     let empty = Rgba([120, 120, 120, 255]);
     let danger = Rgba([235, 95, 95, 255]);
+    let dim = Rgba([35, 35, 35, 255]);
     let loaded = loaded && stored_sources.is_some();
     let armed = armed && stored_sources.is_some();
 
-    let (background, accent, status_color, border_thickness) = if loaded {
+    let (background, accent, status_color, border_thickness) = if collapsed {
+        (Rgba([18, 18, 18, 255]), dim, Rgba([55, 55, 55, 255]), KEY_BORDER_THICKNESS)
+    } else if loaded {
         (
             Rgba([22, 78, 46, 255]),
             Rgba([140, 240, 180, 255]),
@@ -765,7 +772,12 @@ pub fn get_memory_button_data_uri(
 
     let mut img = RgbaImage::from_pixel(SIZE, SIZE, background);
 
-    let label_color = Rgba([235, 235, 235, 255]);
+    // Folded: a dimmed face that names its one job rather than the preset.
+    let (label, label_color) = if collapsed {
+        ("Expand", Rgba([70, 70, 70, 255]))
+    } else {
+        (label, Rgba([235, 235, 235, 255]))
+    };
     draw_speaker_glyph(&mut img, SIZE as f32 / 2.0, ICON_CY, ICON_SIZE, label_color);
     draw_text_centered(&mut img, label, TEXT_PAD, LABEL_Y, SIZE - TEXT_PAD * 2, LABEL_SIZE, label_color);
 
@@ -779,11 +791,12 @@ pub fn get_memory_button_data_uri(
         return png_data_uri(&img);
     }
 
-    let status = match (loaded, stored_sources) {
-        (true, _) => "loaded".to_string(),
-        (false, Some(1)) => "1 source".to_string(),
-        (false, Some(n)) => format!("{n} sources"),
-        (false, None) => "empty".to_string(),
+    let status = match (collapsed, loaded, stored_sources) {
+        (true, _, _) => "Presets".to_string(),
+        (false, true, _) => "loaded".to_string(),
+        (false, false, Some(1)) => "1 source".to_string(),
+        (false, false, Some(n)) => format!("{n} sources"),
+        (false, false, None) => "empty".to_string(),
     };
     draw_text_centered(&mut img, &status, TEXT_PAD, STATUS_Y, SIZE - TEXT_PAD * 2, STATUS_SIZE, status_color);
 
@@ -939,6 +952,73 @@ pub fn get_clear_button_data_uri(face: ClearFace) -> Result<String> {
     png_data_uri(&img)
 }
 
+/// Render a 144x144 keypad image for the "collapse presets" button: two
+/// chevrons pointing inward over "COLLAPSE / presets". The key has only
+/// this one face; while the presets are folded it is blank, and the first
+/// preset key (drawn by [`get_memory_button_data_uri`] with `collapsed`)
+/// is what unfolds them.
+pub fn get_collapse_button_data_uri() -> Result<String> {
+    const SIZE: u32 = 144;
+    const TEXT_PAD: u32 = 14;
+
+    let white = Rgba([235, 235, 235, 255]);
+    let idle = Rgba([120, 120, 120, 255]);
+
+    let mut img = RgbaImage::from_pixel(SIZE, SIZE, Rgba([18, 18, 18, 255]));
+    let text_w = SIZE - TEXT_PAD * 2;
+    let cx = SIZE as f32 / 2.0;
+    draw_chevron(&mut img, cx, 46.0 - 7.0, 30.0, 6.0, true, white);
+    draw_chevron(&mut img, cx, 46.0 + 7.0, 30.0, 6.0, false, white);
+    draw_text_centered(&mut img, "COLLAPSE", TEXT_PAD, 70, text_w, 26.0, white);
+    draw_text_centered(&mut img, "presets", TEXT_PAD, 102, text_w, 20.0, idle);
+    draw_key_frame(&mut img, idle, KEY_BORDER_THICKNESS);
+    png_data_uri(&img)
+}
+
+/// Draw a chevron `width` pixels wide with its tip on (`cx`, `tip_y`),
+/// pointing down when `down` (arms rise above the tip) or up otherwise,
+/// as a stroke `thickness` wide, antialiased by 4x4 supersampling.
+fn draw_chevron(img: &mut RgbaImage, cx: f32, tip_y: f32, width: f32, thickness: f32, down: bool, color: Rgba<u8>) {
+    let half_w = width / 2.0;
+    let rise = half_w * 0.55;
+    let dir = if down { -1.0 } else { 1.0 };
+    // The two arms as segments from the tip to each end.
+    let ends = [(cx - half_w, tip_y + dir * rise), (cx + half_w, tip_y + dir * rise)];
+    let seg_dist = |x: f32, y: f32, (ex, ey): (f32, f32)| -> f32 {
+        let (dx, dy) = (ex - cx, ey - tip_y);
+        let t = (((x - cx) * dx + (y - tip_y) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        let (px, py) = (cx + t * dx, tip_y + t * dy);
+        ((x - px).powi(2) + (y - py).powi(2)).sqrt()
+    };
+    let inside = |x: f32, y: f32| ends.iter().any(|&e| seg_dist(x, y, e) <= thickness / 2.0);
+
+    let pad = thickness;
+    let x0 = (cx - half_w - pad).max(0.0) as u32;
+    let x1 = ((cx + half_w + pad) as u32).min(img.width());
+    let y0 = (tip_y - rise - pad).max(0.0) as u32;
+    let y1 = ((tip_y + rise + pad) as u32).min(img.height());
+    const SS: u32 = 4;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let mut hits = 0u32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let x = px as f32 + (sx as f32 + 0.5) / SS as f32;
+                    let y = py as f32 + (sy as f32 + 0.5) / SS as f32;
+                    if inside(x, y) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits > 0 {
+                let a = hits as f32 / (SS * SS) as f32;
+                let bg = *img.get_pixel(px, py);
+                img.put_pixel(px, py, blend_colors(bg, color, a));
+            }
+        }
+    }
+}
+
 /// Make everything outside the rounded rectangle (`rx`, `ry`, `rw`, `rh`)
 /// transparent, with antialiased edges.
 fn clip_rounded_rect(img: &mut RgbaImage, rx: u32, ry: u32, rw: u32, rh: u32, radius: u32) {
@@ -978,15 +1058,16 @@ mod memory_button_tests {
     #[ignore = "writes preview PNGs for manual inspection"]
     fn dump_memory_button_previews() {
         let dir = std::env::var("MEMORY_PREVIEW_DIR").expect("MEMORY_PREVIEW_DIR");
-        for (name, label, stored, loaded, armed, flash) in [
-            ("empty", "Preset 1", None, false, false, false),
-            ("stored", "Preset 2", Some(5usize), false, false, false),
-            ("one", "Stream night", Some(1), false, false, false),
-            ("loaded", "Preset 3", Some(5), true, false, false),
-            ("armed", "Preset 3", Some(5), true, true, false),
-            ("flash", "Preset 3", Some(5), true, false, true),
+        for (name, label, stored, loaded, armed, flash, collapsed) in [
+            ("empty", "Preset 1", None, false, false, false, false),
+            ("stored", "Preset 2", Some(5usize), false, false, false, false),
+            ("one", "Stream night", Some(1), false, false, false, false),
+            ("loaded", "Preset 3", Some(5), true, false, false, false),
+            ("armed", "Preset 3", Some(5), true, true, false, false),
+            ("flash", "Preset 3", Some(5), true, false, true, false),
+            ("collapsed", "Preset 1", Some(5), true, false, false, true),
         ] {
-            let uri = super::get_memory_button_data_uri(label, stored, loaded, armed, flash).unwrap();
+            let uri = super::get_memory_button_data_uri(label, stored, loaded, armed, flash, collapsed).unwrap();
             let b64 = uri.split_once(',').unwrap().1;
             let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
             std::fs::write(format!("{dir}/memory-{name}.png"), bytes).unwrap();
@@ -1001,5 +1082,9 @@ mod memory_button_tests {
             let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
             std::fs::write(format!("{dir}/memory-{name}.png"), bytes).unwrap();
         }
+        let uri = super::get_collapse_button_data_uri().unwrap();
+        let b64 = uri.split_once(',').unwrap().1;
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
+        std::fs::write(format!("{dir}/memory-collapse.png"), bytes).unwrap();
     }
 }

@@ -109,6 +109,7 @@ jobs:
           cp pi.html "$PLUGIN_DIR/"
           cp pi-memory.html "$PLUGIN_DIR/"
           cp pi-memory-clear.html "$PLUGIN_DIR/"
+          cp pi-memory-collapse.html "$PLUGIN_DIR/"
           cp Cargo.toml "$PLUGIN_DIR/"
           cp Cargo.lock "$PLUGIN_DIR/"
 

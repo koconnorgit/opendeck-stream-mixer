@@ -634,6 +634,7 @@ pub async fn init() -> OpenActionResult<()> {
     register_action(VolumeControllerAction).await;
     register_action(crate::memory::VolumeMemoryAction).await;
     register_action(crate::memory::ClearPresetAction).await;
+    register_action(crate::memory::CollapsePresetsAction).await;
 
     run(std::env::args().collect()).await
 }
