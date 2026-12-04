@@ -15,17 +15,20 @@
 //!     { "at_ms": 0,
 //!       "sessions": [ {"pid":1,"key":"ttv:x","title":"...","artist":"X","active_ms":0} ],
 //!       "apps":     [ {"uid":10,"pid":1,"name":"X - Twitch"} ],
+//!       "tabs":     [ {"uid":10,"key":"ttv:x","name":"X - Twitch"} ],
 //!       "expect":   [ {"uid":10,"identity":"ttv:x","name":"X - Twitch"} ],
 //!       "expect_wakeup": false, "expect_poll": false } ] }
 //! ```
-//! `sessions` carries forward when omitted. `expect` is the complete channel
+//! `sessions` carries forward when omitted. `tabs` are the streams the browser
+//! extension has tied to a tab at that step; it does NOT carry forward, and
+//! omitting it means no extension is connected. `expect` is the complete channel
 //! set: a uid missing from it must not exist. `"identity": null` asserts the
 //! channel is generic; an omitted `identity`/`name` is not checked.
 //! `expect_wakeup`/`expect_poll` assert the effects when present.
 
 use super::sessions::{SessionRow, SessionSnapshot};
 use super::test_support::app;
-use super::{reconcile, IdentityState, RefreshInput};
+use super::{reconcile, IdentityState, RefreshInput, TabBinding, TabBindings};
 use serde::Deserialize;
 use std::time::{Duration, SystemTime};
 
@@ -41,6 +44,8 @@ struct Step {
     #[serde(default)]
     sessions: Option<Vec<SessionSpec>>,
     apps: Vec<AppSpec>,
+    #[serde(default)]
+    tabs: Vec<TabSpec>,
     expect: Vec<Expect>,
     #[serde(default)]
     expect_wakeup: Option<bool>,
@@ -59,6 +64,13 @@ struct SessionSpec {
     /// When the session last transitioned (known non-Playing) → Playing.
     #[serde(default)]
     resumed_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TabSpec {
+    uid: u32,
+    key: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -119,12 +131,19 @@ fn run(fixture: &Fixture) {
             .map(|a| app(a.uid, Some(a.pid), &a.name))
             .collect();
 
+        let tabs: TabBindings = step
+            .tabs
+            .iter()
+            .map(|t| (t.uid, TabBinding { key: t.key.clone(), name: t.name.clone() }))
+            .collect();
+
         let fx = reconcile(
             &mut state,
             RefreshInput {
                 prev: channels,
                 apps: &apps,
                 sessions: &sessions,
+                tabs: &tabs,
                 now,
             },
         );

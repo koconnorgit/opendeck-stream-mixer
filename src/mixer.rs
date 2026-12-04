@@ -142,6 +142,11 @@ pub async fn update_mixer_channels(applications: Vec<AppInfo>, ignored_apps: &[S
     prev.sort_by_key(|(slot, _)| *slot);
     let prev: Vec<MixerChannel> = prev.into_iter().map(|(_, ch)| ch).collect();
 
+    // Streams a connected browser extension ties to a specific tab. Empty
+    // without one, which leaves the session table as the only authority.
+    let now = SystemTime::now();
+    let tabs = crate::tab_bridge::bindings(&apps, now);
+
     let Effects {
         channels: mut built,
         wake_after,
@@ -154,7 +159,8 @@ pub async fn update_mixer_channels(applications: Vec<AppInfo>, ignored_apps: &[S
                 prev,
                 apps: &apps,
                 sessions: &sessions,
-                now: SystemTime::now(),
+                tabs: &tabs,
+                now,
             },
         )
     };

@@ -19,6 +19,7 @@ Stream Mixer talks to PulseAudio (or PipeWire's PulseAudio layer) and turns your
 - **Auto-Detection**: Automatically discovers and tracks running audio applications
 - **App Icons**: Displays application icons for easy identification
 - **Kick.com streamer avatars**: Kick streams don't publish media-session art, so they'd otherwise show the generic browser icon. The plugin recovers the channel slug from the tab title and fetches the streamer's avatar from Kick's public API (requires `curl`; see Prerequisites)
+- **Browser extension (optional)**: With the [Scene Switcher](https://github.com/koconnorgit/scene-switcher) Firefox extension loaded, every YouTube, Twitch and Kick tab is identified by its own address rather than inferred from the browser's single active media session, so background tabs and tabs muted in-page keep the right name and art. Without the extension nothing changes.
 - **Real-time Updates**: Monitors PulseAudio events and updates the interface dynamically
 - **Ignore apps**: Exclude specific apps from showing in the volume controller
 - **Encoder/Dial Support**: Assign the action to an encoder dial on Stream Deck + / Stream Deck + XL. Rotate to adjust volume, press to mute, and see the app name, icon, and a live volume bar on the encoder's LCD zone.

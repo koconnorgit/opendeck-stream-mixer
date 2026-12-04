@@ -56,6 +56,41 @@ removal refresh (fixture 04 models the same-refresh case the newest-first
 rule fixed; the split-refresh case would need the departure to prefer a
 stream born after it).
 
+Phase 5 (2026-12-04): per-tab ground truth from a browser extension, when
+one is connected. `src/tab_bridge.rs` follows the Scene Switcher Firefox
+extension's bridge (one Unix socket per Firefox process under
+`$XDG_RUNTIME_DIR/scene-switcher/`) and gives the reconciler a `TabBindings`
+map each refresh: sink-input uid → the tab it belongs to, with the identity
+read off the tab's address. `reconcile` treats a binding as the answer: the
+inference paths are skipped for that stream, no other stream may adopt its
+identity, and a channel that had inferred it gives it up. This is the
+"per-tab ground truth for inactive sessions" the non-goals below ruled out
+for lack of an extension.
+
+- **How a stream is tied to a tab.** The extension reports a tab becoming
+  audible within ~10ms of its sink-input appearing (spike: 18 of 18 starts,
+  median gap 7ms, including two tabs on the SAME channel unmuted 50ms apart,
+  where only timing can separate them). One event per new stream, in order,
+  is the pairing. Timing outranks the stream's name, which may be the
+  active-session lie.
+- **When timing is not available.** Streams that predate the connection are
+  matched once by exact, unambiguous title. Firefox reports silence 3s late,
+  so a tab muted and unmuted faster than that never "becomes audible": a
+  Firefox tab-unmute counts as a start, and otherwise a lone new stream goes
+  to the lone audible tab without one. Anything still ambiguous is left
+  unbound, and the rules below decide it as before.
+- **Fallback is the absence of the input.** No extension, a browser without
+  it, or a dropped bridge all mean an empty `TabBindings`, and every rule and
+  fixture from phases 1-4 applies unchanged (fixtures 01-16 carry no `tabs`).
+  Fixtures 17-20 cover the extension path, including fixture 13's case
+  resolving at once instead of staying generic for the departure TTL.
+- **Scope.** Only YouTube, Twitch and Kick tabs are bound (the identities
+  with deterministic art). Other sites stay on the session-table path. Art
+  is unchanged: `art_for_identity` for the bound key.
+- **Known edge.** Two tabs on the same channel both carry that channel's
+  identity; the art pass gives the art to the first and the default icon to
+  the second.
+
 ## Why (verified facts this design rests on)
 
 Two live D-Bus experiments on 2026-07-04 (short poll + 10-minute capture:
@@ -100,7 +135,7 @@ Goals:
 Non-goals:
 
 - Per-tab ground truth for *inactive* sessions (needs a browser extension;
-  explicitly out of scope).
+  out of scope for phases 1-4, added as an optional input in phase 5).
 - Changing the user-decided collision-recovery semantics (auto-restore over
   safe, 2026-06-26) or the window-name override policy.
 

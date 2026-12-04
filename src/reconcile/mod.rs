@@ -72,6 +72,19 @@ pub struct IdentityState {
     pub last_summary: String,
 }
 
+/// A stream the browser extension has tied to one tab (see `tab_bridge`):
+/// the tab's identity and the name to show for it. Ground truth from the
+/// browser itself, so it outranks every inference below.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabBinding {
+    pub key: String,
+    pub name: String,
+}
+
+/// Sink-input uid → the tab it belongs to. Empty when no browser extension
+/// is connected, which leaves every rule in this module exactly as it was.
+pub type TabBindings = HashMap<u32, TabBinding>;
+
 /// One refresh's inputs.
 pub struct RefreshInput<'a> {
     /// Last refresh's channels in slot order.
@@ -79,6 +92,8 @@ pub struct RefreshInput<'a> {
     /// This refresh's streams, already filtered by the exclude list.
     pub apps: &'a [AppInfo],
     pub sessions: &'a SessionSnapshot,
+    /// Streams the browser extension has tied to a tab this refresh.
+    pub tabs: &'a TabBindings,
     pub now: SystemTime,
 }
 
@@ -340,6 +355,7 @@ pub fn reconcile(state: &mut IdentityState, input: RefreshInput<'_>) -> Effects 
         prev,
         apps,
         sessions,
+        tabs,
         now,
     } = input;
     let mut fx = Effects::default();
@@ -408,6 +424,18 @@ pub fn reconcile(state: &mut IdentityState, input: RefreshInput<'_>) -> Effects 
         now,
     };
 
+    // Identities the browser extension pins to a specific stream. They are
+    // off the table for every inference path: no other stream may recover or
+    // adopt one, and a channel that inferred one earlier gives it up below.
+    let bound_keys: HashMap<&str, u32> = active_apps
+        .iter()
+        .filter_map(|a| tabs.get(&a.uid).map(|b| (b.key.as_str(), a.uid)))
+        .collect();
+    for key in bound_keys.keys() {
+        ctx.recovery_worn.insert(key.to_string());
+        ctx.channel_worn.insert(key.to_string());
+    }
+
     // Record departures BEFORE reconciling: Firefox replaces a muted stream's
     // sink-input with a silent "AudioStream" one in the SAME event batch, so
     // the replacement is processed in the same refresh its predecessor died —
@@ -438,10 +466,41 @@ pub fn reconcile(state: &mut IdentityState, input: RefreshInput<'_>) -> Effects 
             .pid
             .and_then(|pid| sessions.match_identity(pid, &app.app_name));
 
-        let mut channel = match previous_by_uid.remove(&app.uid) {
-            Some(prev) => reconcile_existing(prev, app, raw_identity, &ctx, state, &mut fx),
-            None => build_new(app, raw_identity, &ctx, state, &mut fx),
+        let binding = tabs.get(&app.uid);
+        let mut channel = match (previous_by_uid.remove(&app.uid), binding) {
+            // Bound: the inference paths are skipped entirely.
+            (Some(prev), Some(_)) => prev,
+            (None, Some(b)) => new_channel(app, None, b.name.clone(), None),
+            (Some(mut prev), None) => {
+                // An identity this channel inferred now belongs, on the
+                // browser's word, to another stream: give it up and start over
+                // from the reported name.
+                if prev.identity.as_deref().is_some_and(|k| bound_keys.contains_key(k)) {
+                    println!(
+                        "Identity {:?} taken from uid={}: the browser ties it to uid={}",
+                        prev.identity,
+                        prev.uid,
+                        bound_keys[prev.identity.as_deref().unwrap()]
+                    );
+                    prev.identity = None;
+                    prev.app_name = app.app_name.clone();
+                    drop_identity_art(&mut prev);
+                }
+                reconcile_existing(prev, app, raw_identity, &ctx, state, &mut fx)
+            }
+            (None, None) => build_new(app, raw_identity, &ctx, state, &mut fx),
         };
+        if let Some(b) = binding {
+            if channel.identity.as_deref() != Some(b.key.as_str()) {
+                println!(
+                    "Tab-bound identity {:?} ({}) for uid={} (was {:?})",
+                    b.name, b.key, channel.uid, channel.identity
+                );
+                drop_identity_art(&mut channel);
+            }
+            channel.identity = Some(b.key.clone());
+            channel.app_name = b.name.clone();
+        }
 
         // Consume this channel's identity so no later stream in the same
         // refresh can recover or adopt it too.
@@ -469,7 +528,8 @@ pub fn reconcile(state: &mut IdentityState, input: RefreshInput<'_>) -> Effects 
         // identity's owner.
         if let (Some(key), Some(pid)) = (channel.identity.clone(), channel.pid) {
             let owner = *claimed.entry(key.clone()).or_insert(channel.uid);
-            if owner == channel.uid {
+            // A bound channel already carries its tab's own name.
+            if owner == channel.uid && binding.is_none() {
                 if let Some(canon) = sessions.display_name_for(pid, &key) {
                     channel.app_name = canon;
                 }
@@ -526,6 +586,19 @@ pub fn reconcile(state: &mut IdentityState, input: RefreshInput<'_>) -> Effects 
 
     fx.channels = built;
     fx
+}
+
+/// Forget everything derived from the identity a channel is losing or
+/// changing: the art, and the icon rendered from it, so the art pass starts
+/// from the default icon instead of leaving the old content's picture up
+/// while the new one loads. Any inference still in flight is dropped too.
+fn drop_identity_art(channel: &mut MixerChannel) {
+    channel.art_data = None;
+    channel.icon_uri.clear();
+    channel.icon_uri_mute.clear();
+    channel.uses_default_icon = true;
+    channel.pending_name_shift = None;
+    channel.provisional = None;
 }
 
 /// Reconcile a stream that already had a channel: identity is sticky, and the
@@ -742,6 +815,17 @@ fn build_new(
         }
     };
 
+    new_channel(app, identity, app_name, provisional)
+}
+
+/// A fresh channel for a stream. Icon fields start empty: the shell's art
+/// pass fills them.
+fn new_channel(
+    app: &AppInfo,
+    identity: Option<String>,
+    app_name: String,
+    provisional: Option<ProvisionalRecovery>,
+) -> MixerChannel {
     MixerChannel {
         header_id: None,
         upper_vol_btn_id: None,
@@ -1184,6 +1268,7 @@ mod tests {
                 prev: vec![],
                 apps: &apps,
                 sessions: &sessions,
+                tabs: &TabBindings::new(),
                 now: t0,
             },
         );
@@ -1202,6 +1287,7 @@ mod tests {
                 prev: fx.channels,
                 apps: &apps,
                 sessions: &sessions,
+                tabs: &TabBindings::new(),
                 now: t0 + Duration::from_millis(500),
             },
         );
@@ -1220,6 +1306,7 @@ mod tests {
                 prev: fx.channels,
                 apps: &apps,
                 sessions: &sessions,
+                tabs: &TabBindings::new(),
                 now: t0 + Duration::from_millis(900),
             },
         );
