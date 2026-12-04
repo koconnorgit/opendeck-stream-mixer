@@ -7,7 +7,8 @@
 //! a perfectly good streamer avatar exposed through Kick's public API.
 //!
 //! This module recovers the channel *slug* from the browser tab title (carried in
-//! PulseAudio `media.name`), fetches the avatar from `kick.com/api/v2/channels`,
+//! PulseAudio `media.name`), finds the avatar's address — in the channel page's
+//! `og:image` tag first, else through `kick.com/api/v2/channels` — fetches it,
 //! re-encodes it to PNG, and hands it to the mixer in the same slot MPRIS art
 //! would fill. Results are cached by slug; a cold lookup kicks off a background
 //! fetch that re-renders the mixer once the avatar lands.
@@ -113,12 +114,19 @@ pub fn resolve_avatar(slug: &str) -> crate::art_resolve::ArtState {
 /// the mixer re-renders with the avatar (or drops the pending flag on failure).
 fn spawn_fetch(slug: String) {
     tokio::spawn(async move {
+        let started = Instant::now();
         let fetched = {
             let slug = slug.clone();
             tokio::task::spawn_blocking(move || fetch_avatar(&slug))
                 .await
                 .unwrap_or(None)
         };
+        println!(
+            "[{}] ART-RESOLVE kick:{slug}: {} after {}ms",
+            crate::utils::log_ts(std::time::SystemTime::now()),
+            fetched.as_ref().map(|b| format!("{}KB", b.len() / 1024)).unwrap_or("failed".into()),
+            started.elapsed().as_millis()
+        );
 
         {
             let mut cache = AVATARS.lock().unwrap();
@@ -133,12 +141,29 @@ fn spawn_fetch(slug: String) {
     });
 }
 
-/// Blocking: resolve a slug to PNG avatar bytes via Kick's API. `None` on any
-/// failure (curl missing, Cloudflare block, unknown channel, decode error).
+/// Kick profile images are served from its file host under `…/profile_image/…`.
+fn is_kick_avatar(url: &str) -> bool {
+    url.starts_with("https://files.kick.com/") && url.contains("profile_image")
+}
+
+/// The avatar's address for a slug: the channel page's own `og:image` first
+/// (documented nowhere, but it is what link previews use), then the channel
+/// API, which is undocumented too and has been the only source until now.
+fn avatar_url(slug: &str) -> Option<String> {
+    let from_page =
+        crate::art_resolve::page_avatar_url(&format!("https://kick.com/{slug}"), is_kick_avatar);
+    if from_page.is_some() {
+        return from_page;
+    }
+    println!("ART-RESOLVE kick:{slug}: no avatar from the channel page, falling back to the API");
+    let json = curl_get(&format!("https://kick.com/api/v2/channels/{slug}"))?;
+    extract_profile_pic(&String::from_utf8_lossy(&json))
+}
+
+/// Blocking: resolve a slug to PNG avatar bytes. `None` on any failure (curl
+/// missing, Cloudflare block, unknown channel, decode error).
 fn fetch_avatar(slug: &str) -> Option<Vec<u8>> {
-    let api = format!("https://kick.com/api/v2/channels/{slug}");
-    let json = curl_get(&api)?;
-    let pic_url = extract_profile_pic(&String::from_utf8_lossy(&json))?;
+    let pic_url = avatar_url(slug)?;
     let img_bytes = curl_get(&pic_url)?;
 
     // Kick serves lossy WebP; normalize to PNG so the icon pipeline (which treats
@@ -275,11 +300,22 @@ mod tests {
         assert_eq!(extract_profile_pic(r#"{"slug":"x"}"#), None);
     }
 
-    // Live check against Kick's API + Cloudflare (needs network + curl). Run with:
+    #[test]
+    fn only_profile_images_count_as_kick_avatars() {
+        assert!(is_kick_avatar(
+            "https://files.kick.com/images/user/57028734/profile_image/conversion/2b25b568-fullsize.webp"
+        ));
+        assert!(!is_kick_avatar("https://files.kick.com/images/stream/123/thumbnail.webp"));
+        assert!(!is_kick_avatar("https://kick.com/img/og-default.png"));
+    }
+
+    // Live check against Kick's page, API + Cloudflare (needs network + curl). Run with:
     //   cargo test -- --ignored --nocapture live_fetch_avatar
     #[test]
     #[ignore]
     fn live_fetch_avatar() {
+        let from_page = crate::art_resolve::page_avatar_url("https://kick.com/asmongold", is_kick_avatar);
+        println!("kick page avatar: {from_page:?}");
         let png = fetch_avatar("asmongold").expect("expected an avatar");
         let img = image::load_from_memory(&png).expect("avatar should decode as PNG");
         use image::GenericImageView;
