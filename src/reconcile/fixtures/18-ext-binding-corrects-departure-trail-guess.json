@@ -1,0 +1,26 @@
+{
+  "name": "18 (browser extension) streamer switch: a refresh runs before the extension's event is in, so the departure trail hands the new stream the identity that just left. The binding arrives one refresh later and replaces the guess; a second stream bound to the old identity then takes it back",
+  "steps": [
+    { "at_ms": 0,
+      "sessions": [ {"pid":1,"key":"ttv:a","title":"A is live","artist":"A","active_ms":0},
+                    {"pid":1,"key":"ttv:b","title":"B is live","artist":"B","active_ms":1000} ],
+      "apps":   [ {"uid":10,"pid":1,"name":"A - Twitch"}, {"uid":11,"pid":1,"name":"B - Twitch"} ],
+      "expect": [ {"uid":10,"identity":"ttv:a"}, {"uid":11,"identity":"ttv:b"} ] },
+    { "at_ms": 3000,
+      "apps":   [ {"uid":11,"pid":1,"name":"B - Twitch"} ],
+      "expect": [ {"uid":11,"identity":"ttv:b"} ] },
+    { "at_ms": 3300,
+      "apps":   [ {"uid":11,"pid":1,"name":"B - Twitch"}, {"uid":20,"pid":1,"name":"AudioStream"} ],
+      "expect": [ {"uid":11,"identity":"ttv:b"}, {"uid":20,"identity":"ttv:a"} ] },
+    { "at_ms": 3450,
+      "apps":   [ {"uid":11,"pid":1,"name":"B - Twitch"}, {"uid":20,"pid":1,"name":"AudioStream"} ],
+      "tabs":   [ {"uid":20,"key":"ttv:c","name":"C - Twitch"} ],
+      "expect": [ {"uid":11,"identity":"ttv:b"}, {"uid":20,"identity":"ttv:c","name":"C - Twitch"} ] },
+    { "at_ms": 9000,
+      "apps":   [ {"uid":11,"pid":1,"name":"B - Twitch"}, {"uid":20,"pid":1,"name":"AudioStream"},
+                  {"uid":21,"pid":1,"name":"AudioStream"} ],
+      "tabs":   [ {"uid":20,"key":"ttv:c","name":"C - Twitch"}, {"uid":21,"key":"ttv:a","name":"A - Twitch"} ],
+      "expect": [ {"uid":11,"identity":"ttv:b"}, {"uid":20,"identity":"ttv:c"},
+                  {"uid":21,"identity":"ttv:a","name":"A - Twitch"} ] }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "19 (browser extension) a channel took an identity from its stream's name, but the extension ties that identity to a different stream (the name was the active-session lie). The bound stream gets it; the other gives it up and never takes it back while the binding stands",
+  "steps": [
+    { "at_ms": 0,
+      "sessions": [ {"pid":1,"key":"ttv:a","title":"A is live","artist":"A","active_ms":0} ],
+      "apps":   [ {"uid":10,"pid":1,"name":"A - Twitch"} ],
+      "expect": [ {"uid":10,"identity":"ttv:a"} ] },
+    { "at_ms": 1000,
+      "apps":   [ {"uid":10,"pid":1,"name":"A - Twitch"}, {"uid":12,"pid":1,"name":"AudioStream"} ],
+      "tabs":   [ {"uid":12,"key":"ttv:a","name":"A - Twitch"} ],
+      "expect": [ {"uid":10,"identity":null,"name":"A - Twitch"},
+                  {"uid":12,"identity":"ttv:a","name":"A - Twitch"} ] },
+    { "at_ms": 8000,
+      "apps":   [ {"uid":10,"pid":1,"name":"A - Twitch"}, {"uid":12,"pid":1,"name":"AudioStream"} ],
+      "tabs":   [ {"uid":12,"key":"ttv:a","name":"A - Twitch"} ],
+      "expect": [ {"uid":10,"identity":null}, {"uid":12,"identity":"ttv:a"} ] }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "20 (browser extension) the extension goes away mid-session: the bindings vanish, and the channels keep the identities they had under the ordinary sticky rules. A stream that returns afterwards is on the session-table path again",
+  "steps": [
+    { "at_ms": 0,
+      "sessions": [ {"pid":1,"key":"ttv:nmplol","title":"Nmplol playing games","artist":"Nmplol","active_ms":0} ],
+      "apps":   [ {"uid":10,"pid":1,"name":"AudioStream"},
+                  {"uid":11,"pid":1,"name":"Knut Stream - Watch Live on Kick"} ],
+      "tabs":   [ {"uid":10,"key":"ttv:nmplol","name":"Nmplol - Twitch"},
+                  {"uid":11,"key":"kick:knut","name":"Knut Stream - Watch Live on Kick"} ],
+      "expect": [ {"uid":10,"identity":"ttv:nmplol","name":"Nmplol - Twitch"},
+                  {"uid":11,"identity":"kick:knut","name":"Knut Stream - Watch Live on Kick"} ] },
+    { "at_ms": 5000,
+      "apps":   [ {"uid":10,"pid":1,"name":"AudioStream"},
+                  {"uid":11,"pid":1,"name":"Knut Stream - Watch Live on Kick"} ],
+      "expect": [ {"uid":10,"identity":"ttv:nmplol","name":"Nmplol - Twitch"},
+                  {"uid":11,"identity":"kick:knut"} ] },
+    { "at_ms": 20000,
+      "apps":   [ {"uid":11,"pid":1,"name":"Knut Stream - Watch Live on Kick"} ],
+      "expect": [ {"uid":11,"identity":"kick:knut"} ] },
+    { "at_ms": 20400,
+      "apps":   [ {"uid":11,"pid":1,"name":"Knut Stream - Watch Live on Kick"},
+                  {"uid":12,"pid":1,"name":"AudioStream"} ],
+      "expect": [ {"uid":11,"identity":"kick:knut"},
+                  {"uid":12,"identity":"ttv:nmplol","name":"Nmplol - Twitch"} ] }
+  ]
+}

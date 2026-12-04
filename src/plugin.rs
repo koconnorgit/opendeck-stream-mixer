@@ -601,6 +601,10 @@ pub async fn init() -> OpenActionResult<()> {
     // decide; nothing rendered depends on it yet.
     crate::media_session::start();
 
+    // Per-tab ground truth from the Scene Switcher browser extension, when
+    // one is connected; without it the session table above decides alone.
+    crate::tab_bridge::start();
+
     // create initial map (ignored apps will be loaded via did_receive_global_settings).
     // If PulseAudio isn't ready yet, start empty and let the monitor populate us on
     // its first event rather than refusing to start the plugin at all.
