@@ -28,11 +28,19 @@ Stream Mixer talks to PulseAudio (or PipeWire's PulseAudio layer) and turns your
 
 ## Installation
 
-### From source (Linux x86_64)
+```sh
+curl -fsSL https://raw.githubusercontent.com/koconnorgit/opendeck-stream-mixer/main/install.sh | sh
+```
+
+This downloads the latest release, for x86_64 or aarch64 Linux, and installs:
+
+- the plugin, to `~/.config/opendeck/plugins/io.github.koconnorgit.stream-mixer.sdPlugin`
+- the [OpenDeck Link](https://github.com/koconnorgit/opendeck-link) helper, to `~/.local/share/opendeck-link/`, registered with Firefox
+
+Then restart OpenDeck. The helper is half of the optional browser extension; the other half is the extension itself, which Firefox has to be asked to install: open the `.xpi` from OpenDeck Link's [latest release](https://github.com/koconnorgit/opendeck-link/releases/latest).
 
 Prerequisites:
 
-- Rust toolchain (`rustup` / `cargo`)
 - PulseAudio, or PipeWire with the PulseAudio compatibility layer
 - OpenDeck installed and running
 - `curl` on `PATH` — used to fetch Kick.com streamer avatars (Kick sits behind Cloudflare, which rejects pure-Rust TLS clients; everything else still works without it)
@@ -42,35 +50,25 @@ Prerequisites:
 
 The LCD **touch-to-mute** and long-touch dismiss gestures need an OpenDeck build that emits the `touchTap` event (OpenDeck 2.14 and later do). On older builds the touch event is never sent, so touch is simply inert and pressing the dial still mutes.
 
-Build and install:
+### By hand
+
+Download `io.github.koconnorgit.stream-mixer.zip` from the [latest release](https://github.com/koconnorgit/opendeck-stream-mixer/releases), extract it into `~/.config/opendeck/plugins/`, and restart OpenDeck. The zip ships native binaries for `x86_64` and `aarch64` Linux. This leaves out the OpenDeck Link helper.
+
+### From source
+
+Needs a Rust toolchain (`rustup` / `cargo`).
 
 ```sh
 git clone https://github.com/koconnorgit/opendeck-stream-mixer.git
 cd opendeck-stream-mixer
-cargo build --release
+./install.sh --build
 ```
 
-Install the plugin into OpenDeck's plugin directory:
-
-```sh
-PLUGIN_DIR=~/.config/opendeck/plugins/io.github.koconnorgit.stream-mixer.sdPlugin
-mkdir -p "$PLUGIN_DIR"
-cp manifest.json pi.html pi-memory.html pi-memory-clear.html pi-memory-collapse.html LICENSE "$PLUGIN_DIR/"
-cp -r img "$PLUGIN_DIR/"
-cp target/release/stream-mixer "$PLUGIN_DIR/stream-mixer-x86_64-unknown-linux-gnu"
-```
-
-Reload the plugin without restarting OpenDeck:
+This builds the plugin from the checkout and installs it, along with the helper, to the same places. After a rebuild, reload the plugin without restarting OpenDeck:
 
 ```sh
 opendeck --reload-plugin io.github.koconnorgit.stream-mixer.sdPlugin
 ```
-
-Or restart OpenDeck fully to pick up the new binary.
-
-### From a release
-
-Download `io.github.koconnorgit.stream-mixer.zip` from the [latest release](https://github.com/koconnorgit/opendeck-stream-mixer/releases), extract it into `~/.config/opendeck/plugins/`, and restart OpenDeck. The zip ships native binaries for `x86_64` and `aarch64` Linux.
 
 ### Migrating from the Volume Controller fork (1.x)
 
