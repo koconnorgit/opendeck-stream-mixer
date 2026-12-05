@@ -60,6 +60,14 @@ pub fn start_pulse_monitoring() {
             return;
         }
 
+        // The mainloop now runs on its own thread. From here on every call
+        // into libpulse from THIS thread must hold the mainloop lock: without
+        // it, `connect` races the mainloop thread dispatching the same
+        // connection and libpulse aborts the whole process
+        // ("Assertion 'c->callback' failed ... socket-client.c, do_call()"),
+        // which killed the plugin on roughly one start in three.
+        mainloop.lock();
+
         // Create context
         let mut proplist = Proplist::new().unwrap();
         proplist
@@ -70,6 +78,8 @@ pub fn start_pulse_monitoring() {
             match Context::new_with_proplist(&mainloop, "VolumeControllerMonitor", &proplist) {
                 Some(c) => c,
                 None => {
+                    mainloop.unlock();
+                    mainloop.stop();
                     eprintln!("Failed to create PulseAudio context");
                     return;
                 }
@@ -102,20 +112,30 @@ pub fn start_pulse_monitoring() {
         })));
 
         // Connect to PulseAudio
-        if context.connect(None, FlagSet::NOFLAGS, None).is_err() {
+        let connected = context.connect(None, FlagSet::NOFLAGS, None).is_ok();
+        mainloop.unlock();
+        if !connected {
+            // Stop the mainloop thread before the context is dropped, so
+            // nothing is dispatching on it while it is torn down.
+            mainloop.stop();
             eprintln!("Failed to connect to PulseAudio");
             return;
         }
 
         // Wait for connection
         loop {
-            match context.get_state() {
+            mainloop.lock();
+            let state = context.get_state();
+            mainloop.unlock();
+            match state {
                 libpulse_binding::context::State::Ready => break,
                 libpulse_binding::context::State::Failed => {
+                    mainloop.stop();
                     eprintln!("PulseAudio connection failed");
                     return;
                 }
                 libpulse_binding::context::State::Terminated => {
+                    mainloop.stop();
                     eprintln!("PulseAudio connection terminated");
                     return;
                 }
@@ -126,10 +146,12 @@ pub fn start_pulse_monitoring() {
         }
 
         // Subscribe to sink input events and sink events
+        mainloop.lock();
         context.subscribe(
             InterestMaskSet::SINK_INPUT | InterestMaskSet::SINK,
             |_success| {},
         );
+        mainloop.unlock();
 
         println!("PulseAudio monitoring started successfully");
 
