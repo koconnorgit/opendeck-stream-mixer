@@ -11,6 +11,7 @@ mod mixer;
 mod mpris;
 mod plugin;
 mod scroll;
+mod session;
 mod tab_bridge;
 mod utils;
 mod window_icons;
