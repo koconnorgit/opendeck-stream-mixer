@@ -1,15 +1,16 @@
 //! Per-tab ground truth from a browser extension, when one is connected.
 //!
 //! MPRIS describes only a browser's ACTIVE media session, so identities for
-//! background tabs are inferred (see `reconcile`). The Scene Switcher Firefox
-//! extension sees every tab, and reports the moment a tab starts producing
-//! sound. That event lands within ~10ms of the tab's sink-input being created
+//! background tabs are inferred (see `reconcile`). OpenDeck Link
+//! (github.com/koconnorgit/opendeck-link), a Firefox extension that serves as
+//! a browser control point for OpenDeck plugins, sees every tab, and reports
+//! the moment a tab starts producing sound. That event lands within ~10ms of the tab's sink-input being created
 //! (spike 2026-12-04: 18 of 18 stream starts, including two tabs on the same
 //! channel unmuted 50ms apart), so a stream can be tied to its tab by timing,
 //! and its identity read straight off the tab's address.
 //!
-//! This module follows the extension's bridge sockets, one per Firefox
-//! process (`$XDG_RUNTIME_DIR/scene-switcher/firefox-<pid>.sock`), and hands
+//! This module follows the extension's sockets, one per Firefox process
+//! (`$XDG_RUNTIME_DIR/opendeck-link/firefox-<pid>.sock`), and hands
 //! the reconciler a `TabBindings` map each refresh. With no extension
 //! connected the map is empty and nothing changes; a browser without the
 //! extension, or a bridge that drops, falls back to the MPRIS path by itself.
@@ -41,6 +42,9 @@ const PAIR_WINDOW: Duration = Duration::from_secs(3);
 /// How far after a stream was first seen its tab's event may be stamped.
 /// The event normally PRECEDES the stream; this allows for clock jitter only.
 const EVENT_AFTER_STREAM: Duration = Duration::from_millis(250);
+/// The OpenDeck Link protocol this module speaks. A link reporting another
+/// number is left alone rather than half-understood.
+const PROTOCOL: u64 = 1;
 /// How often to look for bridge sockets of newly started browsers.
 const SCAN_EVERY: Duration = Duration::from_secs(3);
 
@@ -337,7 +341,7 @@ fn socket_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("scene-switcher")
+        .join("opendeck-link")
 }
 
 /// Start following browser-extension bridges. Does nothing visible until one
@@ -371,13 +375,37 @@ async fn follow(pid: u32, path: PathBuf) {
     // A socket left behind by a browser that has exited refuses the connection.
     let Ok(stream) = UnixStream::connect(&path).await else { return };
     let (reader, mut writer) = stream.into_split();
+    let mut lines = BufReader::new(reader).lines();
+
+    // Version check first: the answer decides whether to listen at all.
+    if writer.write_all(b"{\"op\":\"hello\"}\n").await.is_err() {
+        return;
+    }
+    let hello = match lines.next_line().await {
+        Ok(Some(line)) => serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default(),
+        _ => return,
+    };
+    let protocol = hello["result"]["protocol"].as_u64();
+    if protocol != Some(PROTOCOL) {
+        println!(
+            "TAB-BRIDGE pid={pid}: OpenDeck Link speaks protocol {protocol:?}, this plugin {PROTOCOL}; not using it"
+        );
+        // Hold the connection so the scan doesn't retry (and log) every few
+        // seconds; it ends when the browser or the extension goes away.
+        while let Ok(Some(_)) = lines.next_line().await {}
+        return;
+    }
+
     if writer.write_all(b"{\"op\":\"subscribe\"}\n{\"op\":\"list_tabs\"}\n").await.is_err() {
         return;
     }
-    println!("TAB-BRIDGE pid={pid}: browser extension connected");
+    println!(
+        "TAB-BRIDGE pid={pid}: OpenDeck Link connected (extension {}, host {})",
+        hello["result"]["extension"].as_str().unwrap_or("?"),
+        hello["result"]["host"].as_str().unwrap_or("?")
+    );
     BROWSERS.lock().unwrap().insert(pid, Browser::default());
 
-    let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
         let refresh = BROWSERS.lock().unwrap().get_mut(&pid).is_some_and(|b| b.handle(&msg));
@@ -387,7 +415,7 @@ async fn follow(pid: u32, path: PathBuf) {
     }
 
     // Gone: this browser's streams go back to the session-table path.
-    println!("TAB-BRIDGE pid={pid}: browser extension disconnected");
+    println!("TAB-BRIDGE pid={pid}: OpenDeck Link disconnected");
     BROWSERS.lock().unwrap().remove(&pid);
     crate::audio::pulse::pulse_monitor::request_refresh();
 }

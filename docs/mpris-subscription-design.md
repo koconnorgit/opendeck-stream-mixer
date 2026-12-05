@@ -57,9 +57,10 @@ rule fixed; the split-refresh case would need the departure to prefer a
 stream born after it).
 
 Phase 5 (2026-12-04): per-tab ground truth from a browser extension, when
-one is connected. `src/tab_bridge.rs` follows the Scene Switcher Firefox
-extension's bridge (one Unix socket per Firefox process under
-`$XDG_RUNTIME_DIR/scene-switcher/`) and gives the reconciler a `TabBindings`
+one is connected. `src/tab_bridge.rs` follows OpenDeck Link, a Firefox
+extension that serves as a browser control point for OpenDeck plugins
+(github.com/koconnorgit/opendeck-link; one Unix socket per Firefox process
+under `$XDG_RUNTIME_DIR/opendeck-link/`) and gives the reconciler a `TabBindings`
 map each refresh: sink-input uid → the tab it belongs to, with the identity
 read off the tab's address. `reconcile` treats a binding as the answer: the
 inference paths are skipped for that stream, no other stream may adopt its
