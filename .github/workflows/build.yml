@@ -181,7 +181,21 @@ jobs:
       - name: Generate release notes
         id: release_notes
         run: |
-          cat > release_notes.md << 'EOF'
+          # Per-release notes: docs/release-notes/<tag>.md (e.g. v2.5.0.md), written
+          # before tagging. They go first, above the standing text below.
+          VERSION="${{ steps.version.outputs.version }}"
+          NOTES="docs/release-notes/${VERSION}.md"
+          : > release_notes.md
+          if [ -s "$NOTES" ]; then
+            echo "## New in ${VERSION#v}" >> release_notes.md
+            echo >> release_notes.md
+            cat "$NOTES" >> release_notes.md
+            printf '\n---\n\n' >> release_notes.md
+          else
+            echo "::warning::No $NOTES found; the release has only the standing text and the generated changelog."
+          fi
+
+          cat >> release_notes.md << 'EOF'
           ## Stream Mixer
 
           Per-application volume control for Stream Deck on Linux (OpenDeck + PulseAudio/PipeWire).
