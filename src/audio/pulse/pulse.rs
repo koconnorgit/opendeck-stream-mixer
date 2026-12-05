@@ -171,6 +171,19 @@ impl PulseAudioSystem {
 }
 
 impl AudioSystem for PulseAudioSystem {
+    fn server_cookie(&mut self) -> Option<u32> {
+        let cookie = Rc::new(RefCell::new(None));
+        let cookie_ref = cookie.clone();
+        let op = self
+            .controller
+            .handler
+            .introspect
+            .get_server_info(move |info| *cookie_ref.borrow_mut() = Some(info.cookie));
+        self.controller.handler.wait_for_operation(op).ok()?;
+        let cookie = *cookie.borrow();
+        cookie
+    }
+
     fn list_applications(&mut self) -> Result<Vec<AppInfo>, Box<dyn Error>> {
         let mut res: Vec<AppInfo> = Vec::new();
 

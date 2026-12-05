@@ -200,6 +200,17 @@ fn unmute_restored_browser_streams(applications: &mut [audio::AppInfo]) {
     }
 }
 
+/// Mark the streams that exist when the plugin starts as already seen. They
+/// were not just opened, so a mute on one of them is the user's own (or a
+/// scene's), not stream-restore replaying one onto a new tab. Without this a
+/// plugin reload unmuted every muted browser stream on its first refresh.
+pub fn seed_seen_streams(applications: &[audio::AppInfo]) {
+    let mut seen = SEEN_STREAM_UIDS.lock().unwrap_or_else(|p| p.into_inner());
+    for app in applications.iter().filter(|a| !a.is_device) {
+        seen.extend(app.member_uids.iter().copied());
+    }
+}
+
 /// Pure half of [`unmute_restored_browser_streams`]: flip each newly seen muted
 /// browser stream to unmuted, return the member uids to unmute on PulseAudio, and
 /// refresh `seen` to the streams present now. Split out so it can be tested
@@ -297,12 +308,13 @@ pub async fn refresh_guarded(context: &'static str) -> bool {
 
 pub async fn refresh_audio_applications() -> Result<(), Box<dyn std::error::Error>> {
     // Get current applications (same logic as manual-detection)
-    let mut applications = {
+    let (mut applications, server) = {
         let mut audio_system = audio::create()
             .map_err(|e| format!("Audio system unavailable: {:?}", e))?;
-        audio_system
+        let applications = audio_system
             .list_applications()
-            .map_err(|e| format!("Error fetching applications: {:?}", e))?
+            .map_err(|e| format!("Error fetching applications: {:?}", e))?;
+        (applications, audio_system.server_cookie())
     };
 
     // A freshly opened browser tab inherits the last mute we applied via
@@ -325,6 +337,8 @@ pub async fn refresh_audio_applications() -> Result<(), Box<dyn std::error::Erro
     crate::scroll::sync_scroll_state().await;
     utils::update_stream_deck_buttons().await;
     crate::memory::sync_with_mixer().await;
+    // Leave a note of the session for a restarted plugin to pick up.
+    crate::memory::note_session(server).await;
 
     Ok(())
 }

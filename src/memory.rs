@@ -315,8 +315,10 @@ async fn consume_hold(instance_id: &str, started: Instant) -> bool {
 
 /// The current audio session: a fresh value when the plugin starts and
 /// again every time the mixer empties (see [`advance_epoch`]). Unix
-/// milliseconds, so no two runs of the plugin ever share one and a snapshot
-/// persisted by an earlier process can never match.
+/// milliseconds, so two sessions never share one. A plugin that restarts
+/// while the session is still going takes the old value back (see
+/// [`resume_session`]); otherwise a snapshot persisted by an earlier process
+/// can never match.
 static EPOCH: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now_unix_millis()));
 
 fn current_epoch() -> u64 {
@@ -331,8 +333,46 @@ fn advance_epoch() -> u64 {
     next
 }
 
-/// True when `snapshot` was taken in a different epoch than `epoch`: before
-/// the plugin last started, or before the mixer last ran out of sources.
+/// The mixer's channels as the session note records them.
+async fn session_channels() -> Vec<String> {
+    let mut keys: Vec<String> = mixer::MIXER_CHANNELS
+        .lock()
+        .await
+        .values()
+        .flat_map(|ch| {
+            ch.member_uids.iter().map(|uid| crate::session::channel_key(*uid, ch.is_device)).collect::<Vec<_>>()
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// At startup: if the audio session the plugin last ran in never ended, keep
+/// its epoch, so presets stored in it are still current. `server` is the
+/// audio server's instance cookie. See `session` for what counts as proof.
+pub async fn resume_session(server: Option<u32>) {
+    let Some(note) = crate::session::load() else { return };
+    if crate::session::continues(&note, server, &session_channels().await) {
+        EPOCH.store(note.epoch, Ordering::Release);
+        println!("Volume memory: audio session continues across the restart (epoch {})", note.epoch);
+    } else {
+        println!("Volume memory: new audio session (the previous one ended while the plugin was away)");
+    }
+}
+
+/// Record the session for a later restart to find. Called after every refresh.
+pub async fn note_session(server: Option<u32>) {
+    let Some(server) = server else { return };
+    crate::session::save(crate::session::SessionNote {
+        epoch: current_epoch(),
+        server,
+        channels: session_channels().await,
+    });
+}
+
+/// True when `snapshot` was taken in a different epoch than `epoch`: in an
+/// audio session that has since ended (the mixer ran out of sources, or the
+/// plugin restarted without the session provably continuing).
 pub fn is_stale(snapshot: &MemorySnapshot, epoch: u64) -> bool {
     snapshot.epoch != epoch
 }

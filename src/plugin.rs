@@ -608,16 +608,23 @@ pub async fn init() -> OpenActionResult<()> {
     // create initial map (ignored apps will be loaded via did_receive_global_settings).
     // If PulseAudio isn't ready yet, start empty and let the monitor populate us on
     // its first event rather than refusing to start the plugin at all.
-    let mut applications = match create() {
-        Ok(mut audio_system) => audio_system.list_applications().unwrap_or_else(|e| {
-            println!("Warning: initial application list failed: {}", e);
-            Vec::new()
-        }),
+    let (mut applications, server) = match create() {
+        Ok(mut audio_system) => {
+            let applications = audio_system.list_applications().unwrap_or_else(|e| {
+                println!("Warning: initial application list failed: {}", e);
+                Vec::new()
+            });
+            (applications, audio_system.server_cookie())
+        }
         Err(e) => {
             println!("Warning: PulseAudio unavailable at startup: {}", e);
-            Vec::new()
+            (Vec::new(), None)
         }
     };
+
+    // Streams already playing were not just opened: the refresh path must
+    // not "unmute" them as if they had inherited a mute.
+    crate::audio::pulse::pulse_monitor::seed_seen_streams(&applications);
 
 
     // Attach real app icons from XWayland windows where available.
@@ -627,8 +634,13 @@ pub async fn init() -> OpenActionResult<()> {
     let ignored_apps = SHARED_SETTINGS.lock().await.ignored_apps_list.clone();
     mixer::create_mixer_channels(applications, &ignored_apps).await;
     crate::scroll::sync_scroll_state().await;
+    // If the audio session this plugin last ran in is still going, carry on
+    // in it, so its volume memory presets stay valid. Must come before any
+    // key appears: a key drops a preset from another session on sight.
+    crate::memory::resume_session(server).await;
     // Seed the memory buttons' blank/drawn state before any key appears.
     crate::memory::sync_with_mixer().await;
+    crate::memory::note_session(server).await;
 
     // Start scroll animation timer for long text
     crate::scroll::start_scroll_timer();

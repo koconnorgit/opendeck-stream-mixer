@@ -42,6 +42,9 @@ pub struct AppInfo {
 }
 
 pub trait AudioSystem {
+    /// A value that identifies this running instance of the audio server:
+    /// it changes when the server restarts. `None` when it can't be read.
+    fn server_cookie(&mut self) -> Option<u32>;
     fn list_applications(&mut self) -> Result<Vec<AppInfo>, Box<dyn Error>>;
     fn increase_volume(
         &mut self,
