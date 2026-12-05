@@ -601,7 +601,7 @@ pub async fn init() -> OpenActionResult<()> {
     // decide; nothing rendered depends on it yet.
     crate::media_session::start();
 
-    // Per-tab ground truth from the Scene Switcher browser extension, when
+    // Per-tab ground truth from the OpenDeck Link browser extension, when
     // one is connected; without it the session table above decides alone.
     crate::tab_bridge::start();
 
