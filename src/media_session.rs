@@ -368,10 +368,27 @@ struct MetaFields {
 }
 
 impl MetaFields {
+    /// The identity these fields describe, if they name one.
+    fn session_key(&self) -> Option<String> {
+        let url = self.url.as_deref()?;
+        identity_from_url(url, self.title.as_deref().unwrap_or("")).map(|i| i.key())
+    }
+
     /// Merge a later burst signal into this one. Later values win per field,
     /// but a field absent later never erases one seen earlier — observed
     /// bursts publish artUrl mid-burst and drop it from the final signal.
+    ///
+    /// That carry-over holds only within ONE session. A burst can straddle a
+    /// session switch (a Twitch tab closing hands the session to a Kick tab
+    /// in the same burst); the earlier tab's art and artist must not ride
+    /// along onto the later tab's identity — Kick publishes no art of its own
+    /// to displace them, so the wrong avatar would stick for good.
     fn merge(&mut self, later: MetaFields) {
+        if later.url.is_some() && later.session_key() != self.session_key() {
+            self.title = None;
+            self.artist = None;
+            self.art_url = None;
+        }
         self.url = later.url.or(self.url.take());
         self.title = later.title.or(self.title.take());
         self.artist = later.artist.or(self.artist.take());
@@ -650,6 +667,49 @@ mod tests {
 
     fn ident(url: &str, title: &str) -> Option<String> {
         identity_from_url(url, title).map(|i| i.key())
+    }
+
+    fn meta(url: &str, title: &str, artist: Option<&str>, art: Option<&str>) -> MetaFields {
+        MetaFields {
+            url: Some(url.into()),
+            title: Some(title.into()),
+            artist: artist.map(Into::into),
+            art_url: art.map(Into::into),
+            playback: None,
+        }
+    }
+
+    #[test]
+    fn burst_keeps_art_dropped_by_a_later_signal_of_the_same_session() {
+        let mut f = meta("https://www.twitch.tv/ludwig", "16k or bust", Some("Ludwig"), Some("file:///a.png"));
+        f.merge(meta("https://www.twitch.tv/ludwig", "16k or bust", None, None));
+        assert_eq!(f.art_url.as_deref(), Some("file:///a.png"));
+        assert_eq!(f.artist.as_deref(), Some("Ludwig"));
+    }
+
+    #[test]
+    fn burst_spanning_a_session_switch_does_not_carry_art_across() {
+        // Live incident 2026-12-12: a Twitch tab closed, the session fell back
+        // to a Kick tab inside one burst, and the Kick channel wore the Twitch
+        // streamer's avatar from then on.
+        let mut f = meta("https://www.twitch.tv/ludwig", "16k or bust", Some("Ludwig"), Some("file:///a.png"));
+        f.merge(meta(
+            "https://kick.com/paymoneywubby",
+            "PaymoneyWubby Live Stream - Watch Live on KICK",
+            None,
+            None,
+        ));
+        assert_eq!(f.session_key().as_deref(), Some("kick:paymoneywubby"));
+        assert_eq!(f.art_url, None);
+        assert_eq!(f.artist, None);
+    }
+
+    #[test]
+    fn status_only_signal_in_a_burst_erases_nothing() {
+        let mut f = meta("https://www.twitch.tv/ludwig", "t", Some("Ludwig"), Some("file:///a.png"));
+        f.merge(MetaFields { playback: Some("Playing".into()), ..Default::default() });
+        assert_eq!(f.art_url.as_deref(), Some("file:///a.png"));
+        assert_eq!(f.playback.as_deref(), Some("Playing"));
     }
 
     #[test]
